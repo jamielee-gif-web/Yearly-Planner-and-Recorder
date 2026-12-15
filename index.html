@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#faf6ef">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Daily Planner">
+<title>Daily Planner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="topbar">
+  <button id="brand" type="button" aria-label="返回首頁">Daily Planner</button>
+  <div id="syncStatus" class="sync-status" role="status">未設定同步</div>
+</header>
+<nav id="mainNav" aria-label="主要導覽"></nav>
+<div id="yearBar" aria-label="年份切換">
+  <button type="button" id="yearPrev" aria-label="上一年">‹ 上一年</button>
+  <select id="yearSel" aria-label="揀年份"></select>
+  <button type="button" id="yearNext" aria-label="下一年">下一年 ›</button>
+</div>
+<main id="app" tabindex="-1"></main>
+<footer id="foot">Daily Planner · 資料會自動儲存喺呢部裝置</footer>
+
+<div id="stickerControls" role="toolbar" aria-label="貼紙編輯">
+  <button type="button" id="stickerSmaller">縮小</button>
+  <button type="button" id="stickerBigger">放大</button>
+  <button type="button" id="stickerRotL" aria-label="左轉 15 度">左轉</button>
+  <button type="button" id="stickerRotR" aria-label="右轉 15 度">右轉</button>
+  <button type="button" id="stickerFront">置頂</button>
+  <button type="button" id="stickerDelete" class="danger">刪除</button>
+</div>
+<div id="stickerBar">
+  <button type="button" id="stickerModeBtn">貼紙模式</button>
+  <button type="button" id="stickerOpenBtn" class="primary">＋ 貼紙</button>
+</div>
+<div id="stickerSheet" aria-label="貼紙選擇">
+  <div id="stickerSheetBackdrop"></div>
+  <div id="stickerSheetPanel" role="dialog" aria-modal="true" aria-label="揀貼紙">
+    <div id="stickerSheetHead">
+      <strong>揀貼紙黐上呢頁</strong>
+      <button type="button" id="stickerCloseBtn" aria-label="關閉貼紙選擇">✕</button>
+    </div>
+    <div id="stickerUpload">
+      <label id="stickerUploadBtn" for="stickerFileInput">＋ 加貼紙</label>
+      <span class="muted">上載自己嘅圖，會自動去背、切件同分類；成版貼紙紙都得。亦可以將檔案拖入嚟。</span>
+      <input type="file" id="stickerFileInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+    </div>
+    <div id="stickerImport" hidden>
+      <div id="stickerImportHead">
+        <strong>新貼紙預覽</strong>
+        <button type="button" id="stickerImportCancel">取消</button>
+      </div>
+      <div id="stickerImportControls">
+        <label>去背強度
+          <input type="range" id="stickerTolerance" min="0" max="100" value="40">
+        </label>
+        <label>切件細緻度
+          <span class="muted">切細啲</span>
+          <input type="range" id="stickerFineness" min="0" max="100" value="25">
+          <span class="muted">切大啲</span>
+        </label>
+        <label class="check-inline">
+          <input type="checkbox" id="stickerKeepOriginal"> 保留原圖（唔去背）
+        </label>
+      </div>
+      <p class="muted">下面係去背同切件之後嘅結果，一個圖案一張；唔想要嘅取消剔選。㩒任何一張可以放大睇去背效果，仲可以自己仔細去背（擦走／還原）。系列可以逐張圖改，儲存之後就會出現喺貼紙簿。</p>
+      <div id="stickerImportList"></div>
+      <button type="button" id="stickerImportSave" class="btn">儲存貼紙</button>
+    </div>
+    <div id="stickerTabs" role="tablist" aria-label="貼紙系列"></div>
+    <div id="stickerGrid"></div>
+  </div>
+</div>
+
+<div id="stickerRefine" hidden role="dialog" aria-modal="true" aria-label="放大睇貼紙同仔細去背">
+  <div id="refineHead">
+    <strong id="refineTitle">放大睇去背效果</strong>
+    <button type="button" id="refineClose" aria-label="關閉">✕</button>
+  </div>
+  <div id="refineStage">
+    <canvas id="refineCanvas"></canvas>
+    <div id="refineHint" class="muted">雙指縮放、拖動移位；㩒「仔細去背」可以自己擦走／還原邊位。</div>
+  </div>
+  <div id="refineBar">
+    <div class="refine-row">
+      <button type="button" id="refineToggleOrig">睇原圖</button>
+      <button type="button" id="refineZoomOut" aria-label="縮小">－</button>
+      <span id="refineZoomLabel">100%</span>
+      <button type="button" id="refineZoomIn" aria-label="放大">＋</button>
+      <button type="button" id="refineFit">適合畫面</button>
+      <button type="button" id="refineEditBtn" class="primary">仔細去背</button>
+    </div>
+    <div id="refineTools" hidden>
+      <div class="refine-row" role="toolbar" aria-label="去背工具">
+        <button type="button" data-refine-tool="move">✋ 移動</button>
+        <button type="button" data-refine-tool="erase" class="active">🧽 擦走</button>
+        <button type="button" data-refine-tool="restore">🖌 還原</button>
+        <button type="button" id="refineUndo">↩ 復原</button>
+        <button type="button" id="refineRedo">↪ 重做</button>
+      </div>
+      <div class="refine-row">
+        <label>筆刷大小
+          <input type="range" id="refineBrush" min="4" max="120" value="36">
+        </label>
+        <label>去背強度
+          <input type="range" id="refineTolerance" min="0" max="100" value="40">
+        </label>
+        <button type="button" id="refineAuto">重新自動去背</button>
+        <button type="button" id="refineResetAll">全部還原</button>
+      </div>
+    </div>
+    <div class="refine-row">
+      <button type="button" id="refineCancel">取消</button>
+      <button type="button" id="refineDone" class="primary">完成</button>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
