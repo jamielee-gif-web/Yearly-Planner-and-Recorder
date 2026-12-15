@@ -1178,9 +1178,13 @@ function refreshSyncStatus() {
 }
 function sbHeaders(extra) {
   const cfg = effectiveSyncCfg();
+  /* 有 session token 就用 token 做 Authorization，就算 user_id 未填
+     （magic link 回跳嗰陣 user_id 係空，要靠 token 先攞到 user 資料）；
+     冇 session 先用 publishable key。 */
+  const sessionToken = syncCfg.session && syncCfg.session.access_token;
   return Object.assign({
     "apikey": cfg.anonKey,
-    "Authorization": "Bearer " + (signedIn() ? syncCfg.session.access_token : cfg.anonKey),
+    "Authorization": "Bearer " + (sessionToken || cfg.anonKey),
     "Content-Type": "application/json"
   }, extra || {});
 }
@@ -1219,7 +1223,11 @@ function storeSession(data) {
   saveSyncCfg();
 }
 async function fetchUser() {
-  const user = await sbFetch("/auth/v1/user", { headers: sbHeaders() });
+  const sessionToken = syncCfg.session && syncCfg.session.access_token;
+  if (!sessionToken) throw new Error("未有登入 session");
+  const user = await sbFetch("/auth/v1/user", {
+    headers: sbHeaders({ "Authorization": "Bearer " + sessionToken })
+  });
   if (user && user.id) {
     syncCfg.session.user_id = user.id;
     syncCfg.session.email = user.email || syncCfg.session.email;
@@ -1279,22 +1287,73 @@ async function pullState() {
     setSyncStatus("已同步", "ok");
   } catch (e) { setSyncStatus("同步失敗", "err"); }
 }
-/* Magic link 回跳：網址 hash 入面會有 access_token */
+/* Magic link 回跳：網址 hash 入面會有 access_token（implicit flow），
+   或者 query 入面有 code（PKCE flow），出錯就 hash/query 有 error。 */
 async function handleAuthRedirect() {
-  if (!location.hash || location.hash.indexOf("access_token=") === -1) return;
-  const params = new URLSearchParams(location.hash.slice(1));
-  const access = params.get("access_token"), refresh = params.get("refresh_token");
-  if (!access) return;
-  syncCfg.session = {
-    access_token: access, refresh_token: refresh || "",
-    expires_at: Math.floor(Date.now() / 1000) + Number(params.get("expires_in") || 3600),
-    user_id: "", email: ""
+  const hashParams = new URLSearchParams(location.hash ? location.hash.slice(1) : "");
+  const queryParams = new URLSearchParams(location.search || "");
+  const cleanUrl = () => {
+    queryParams.delete("code");
+    const q = queryParams.toString();
+    history.replaceState(null, "", location.pathname + (q ? "?" + q : ""));
   };
-  saveSyncCfg();
-  history.replaceState(null, "", location.pathname + location.search);
-  try { await fetchUser(); await pullState(); toast("登入成功，資料已同步"); }
-  catch (e) { setSyncStatus("同步失敗", "err"); }
-  refreshSyncStatus();
+  const errDesc = hashParams.get("error_description") || queryParams.get("error_description")
+    || hashParams.get("error") || queryParams.get("error");
+  if (errDesc) {
+    cleanUrl();
+    toast("登入連結出錯：" + decodeURIComponent(errDesc.replace(/\+/g, " ")) + "。請喺設定頁再寄一條新連結。");
+    refreshSyncStatus();
+    return;
+  }
+  const access = hashParams.get("access_token");
+  if (access) {
+    syncCfg.session = {
+      access_token: access, refresh_token: hashParams.get("refresh_token") || "",
+      expires_at: Math.floor(Date.now() / 1000) + Number(hashParams.get("expires_in") || 3600),
+      user_id: "", email: ""
+    };
+    saveSyncCfg();
+    cleanUrl();
+    try {
+      await fetchUser();            /* 用 session token 攞 user_id，填返先算登入 */
+      await pullState();
+      setSyncStatus("已同步", "ok");
+      toast("登入成功，資料已同步");
+    } catch (e) {
+      setSyncStatus("同步失敗", "err");
+      toast("登入失敗：" + e.message + "。請再寄一條新登入連結試下。");
+    }
+    refreshSyncStatus();
+    return;
+  }
+  const code = queryParams.get("code");
+  if (code) {
+    cleanUrl();
+    const verifier = localStorage.getItem("planner2027.codeVerifier")
+      || localStorage.getItem("sb-code-verifier")
+      || localStorage.getItem("supabase-code-verifier");
+    if (!verifier) {
+      toast("呢條登入連結要喺寄連結嗰部裝置開先得。請喺呢部機嘅設定頁再寄一條新連結，喺呢部機開。");
+      refreshSyncStatus();
+      return;
+    }
+    try {
+      const data = await sbFetch("/auth/v1/token?grant_type=pkce", {
+        method: "POST",
+        headers: sbHeaders({ "Authorization": "Bearer " + effectiveSyncCfg().anonKey }),
+        body: JSON.stringify({ auth_code: code, code_verifier: verifier })
+      });
+      storeSession(data);
+      if (!syncCfg.session.user_id) await fetchUser();
+      await pullState();
+      setSyncStatus("已同步", "ok");
+      toast("登入成功，資料已同步");
+    } catch (e) {
+      setSyncStatus("同步失敗", "err");
+      toast("登入失敗：" + e.message + "。請再寄一條新登入連結試下。");
+    }
+    refreshSyncStatus();
+  }
 }
 
 /* ---------- 設定 ---------- */
@@ -1456,7 +1515,7 @@ function viewSettings() {
       if (!emailVal) { toast("請填電郵地址"); return; }
       try {
         await sbFetch("/auth/v1/otp?redirect_to=" + encodeURIComponent(location.origin + location.pathname), {
-          method: "POST", headers: sbHeaders(),
+          method: "POST", headers: sbHeaders({ "Authorization": "Bearer " + effectiveSyncCfg().anonKey }),
           body: JSON.stringify({ email: emailVal, create_user: true })
         });
         toast("登入連結已寄出，去電郵㩒啦");
@@ -1469,7 +1528,7 @@ function viewSettings() {
       if (!emailVal || !pass) { toast("請填電郵同密碼"); return; }
       try {
         const data = await sbFetch(path, {
-          method: "POST", headers: sbHeaders(),
+          method: "POST", headers: sbHeaders({ "Authorization": "Bearer " + effectiveSyncCfg().anonKey }),
           body: JSON.stringify({ email: emailVal, password: pass })
         });
         if (data && data.access_token) {

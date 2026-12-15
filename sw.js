@@ -1,6 +1,6 @@
 /* Daily Planner service worker：快取 app 外殼，離線都開到；貼紙圖片用過就快取。
    所有路徑都係相對路徑，喺 GitHub Pages 子路徑（例如 /2027-planner/）都運作到。 */
-const CACHE = "planner-shell-v12";
+const CACHE = "planner-shell-v13";
 const STICKER_CACHE = "planner-stickers-v1";
 const SHELL = [
   ".",
