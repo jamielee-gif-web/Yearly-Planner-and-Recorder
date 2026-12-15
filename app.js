@@ -185,6 +185,54 @@ function deleteEvent(st, id) {
   if (ev) st.events = list.filter(x => x.id !== id);
   return ev;
 }
+/* 月曆用：將行程切成「每星期一段」嘅 segment，畀月曆畫一條跨欄長條，
+   標題每段只出一次（唔係每一日重複）。回傳逐星期嘅陣列：
+   { days: [7 格日期 key，唔屬於今個月嘅格係 null],
+     segments: [{ev, startCol, span, lane, isStart, isEnd}], laneCount }
+   startCol 0 = 星期一；isStart/isEnd 指真・行程開始／結束（先圓角），
+   喺星期邊界或者月份邊界截斷嘅段，嗰邊係延續（方角）。
+   同一星期重疊嘅行程貪心分 lane：早開始（同日開始就長嘅先）排上面，
+   所以長行程跨星期都keep住同一條 lane，唔會同其他標題重疊。 */
+function monthEventWeeks(list, year, month) {
+  const dim = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const mm = String(month).padStart(2, "0");
+  const keyOf = d => year + "-" + mm + "-" + String(d).padStart(2, "0");
+  const monthStart = keyOf(1), monthEnd = keyOf(dim);
+  const firstWd = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+  const weekCount = Math.ceil((firstWd + dim) / 7);
+  const events = (list || []).filter(ev => ev && ev.end >= monthStart && ev.start <= monthEnd)
+    .slice().sort((a, b) =>
+      a.start < b.start ? -1 : a.start > b.start ? 1 :
+      a.end > b.end ? -1 : a.end < b.end ? 1 :
+      a.title < b.title ? -1 : a.title > b.title ? 1 : 0);
+  const weeks = [];
+  for (let w = 0; w < weekCount; w++) {
+    const days = [];
+    for (let c = 0; c < 7; c++) {
+      const d = w * 7 + c - firstWd + 1;
+      days.push(d >= 1 && d <= dim ? keyOf(d) : null);
+    }
+    const visible = days.filter(Boolean);
+    const weekStart = visible[0], weekEnd = visible[visible.length - 1];
+    const segments = [], laneEndCol = [];
+    for (const ev of events) {
+      const segStart = ev.start > weekStart ? ev.start : weekStart;
+      const segEnd = ev.end < weekEnd ? ev.end : weekEnd;
+      if (segStart > segEnd) continue;
+      const startCol = firstWd + Number(segStart.slice(8, 10)) - 1 - w * 7;
+      const span = diffDays(segStart, segEnd) + 1;
+      let lane = laneEndCol.findIndex(endCol => endCol < startCol);
+      if (lane < 0) { lane = laneEndCol.length; laneEndCol.push(-1); }
+      laneEndCol[lane] = startCol + span - 1;
+      segments.push({
+        ev, startCol, span, lane,
+        isStart: segStart === ev.start, isEnd: segEnd === ev.end
+      });
+    }
+    weeks.push({ days, segments, laneCount: laneEndCol.length });
+  }
+  return weeks;
+}
 /* 分即將到來／進行中（結束日 >= 今日，順序）同已完結（最近完結排先） */
 function splitEvents(list, today) {
   const sorted = sortEvents(list || []);
@@ -531,7 +579,7 @@ function bindChecklist(root, items, rerender) {
 function eventColor(id) { return EVENT_COLORS.find(c => c.id === id) || EVENT_COLORS[0]; }
 function eventStyle(ev) {
   const c = eventColor(ev.color);
-  return `background:${c.bg};border-color:${c.deep};color:${c.ink}`;
+  return `background-color:${c.bg};border-color:${c.deep};color:${c.ink}`;
 }
 function todayKeyStr() {
   const n = new Date();
@@ -544,22 +592,48 @@ function fmtRangeZh(ev) {
   return fa + " – " + (a.y === b.y ? b.m + " 月 " + b.d + " 日"
     : b.y + " 年 " + b.m + " 月 " + b.d + " 日");
 }
-/* 月曆格入面嘅彩色橫條：連續日子貼邊相連，開始／星期一同結束／星期日先有圓角，
-   睇落就係一條跨日膠帶。格本身係 button，所以標籤用 span，㩒落去開編輯。 */
-function eventBarHtml(ev, key) {
-  const info = eventDayInfo(ev, key), p = parseKey(key), wd = weekdayMon(p.y, p.m, p.d);
-  const cls = ["event-bar"];
-  if (key === ev.start || wd === 0) cls.push("ev-start");
-  if (key === ev.end || wd === 6) cls.push("ev-end");
-  return `<span class="${cls.join(" ")}" data-event-id="${esc(ev.id)}" style="${eventStyle(ev)}"
-    title="✈️ ${esc(ev.title)}（第 ${info.index}／${info.total} 日）· 㩒嚟編輯">${key === ev.start ? "✈️ " : ""}${esc(ev.title)}</span>`;
+/* 月曆格：逐星期一個 grid。日子格（button）做底層跨晒成行高，
+   日期＋假期名喺第一行、行程長條逐 lane 跨欄、摘要喺最尾行，
+   所以長條永遠喺日期同假期名下面，唔會遮住佢哋，標題每星期段只出一次。
+   真・開始／結束先圓角＋留邊，星期／月份邊界截斷嗰邊方角貼邊＝延續。
+   㩒日子格去每日頁；㩒長條開編輯（bindEventLabels）。 */
+/*__MONTH_GRID_START__*/
+function monthGridHtml(year, month) {
+  const n = new Date();
+  const todayKey = dateKey(n.getFullYear(), n.getMonth() + 1, n.getDate());
+  return monthEventWeeks(state.events, year, month).map(week => {
+    const laneRows = week.laneCount
+      ? ` repeat(${week.laneCount}, var(--cal-lane-h))` : "";
+    let cells = "", heads = "", snippets = "";
+    week.days.forEach((key, col) => {
+      const colCss = `grid-column:${col + 1}`;
+      if (!key) {
+        cells += `<div class="cal-cell empty" style="${colCss};grid-row:1/-1"></div>`;
+        return;
+      }
+      const p = parseKey(key), wd = weekdayMon(p.y, p.m, p.d), hol = holidayName(key);
+      const dd = state.days[key];
+      const snippet = dd && Array.isArray(dd.top3)
+        ? (dd.top3.find(t => t && t.text) || {}).text || "" : "";
+      cells += `<button type="button" class="cal-cell ${wd >= 5 ? "weekend" : ""} ${hol ? "holiday" : ""} ${key === todayKey ? "today" : ""}"
+        style="${colCss};grid-row:1/-1" data-day="${key}"
+        aria-label="${p.m}月${p.d}日${hol ? " " + esc(hol) : ""}，打開每日頁"${hol ? ` title="${esc(hol)}"` : ""}></button>`;
+      heads += `<div class="cal-day-head" style="${colCss};grid-row:1" aria-hidden="true">
+        <span class="d ${hol || wd === 6 ? "holiday-day" : ""}">${p.d}</span>${hol ? `<span class="holiday-name">${esc(hol)}</span>` : ""}</div>`;
+      if (snippet) snippets += `<div class="cal-snippet" style="${colCss};grid-row:${week.laneCount + 2}">${esc(snippet)}</div>`;
+    });
+    const bars = week.segments.map(seg => {
+      const cls = ["event-bar"];
+      if (seg.isStart) cls.push("ev-start");
+      if (seg.isEnd) cls.push("ev-end");
+      return `<button type="button" class="${cls.join(" ")}" data-event-id="${esc(seg.ev.id)}"
+        style="grid-column:${seg.startCol + 1}/span ${seg.span};grid-row:${seg.lane + 2};${eventStyle(seg.ev)}"
+        title="㩒嚟編輯行程">${seg.isStart ? "✈️ " : ""}${esc(seg.ev.title)}</button>`;
+    }).join("");
+    return `<div class="cal-week" style="grid-template-rows:auto${laneRows} auto">${cells}${heads}${bars}${snippets}</div>`;
+  }).join("");
 }
-function monthEventBarsHtml(key) {
-  const list = eventsOnDate(state.events, key);
-  if (!list.length) return "";
-  return list.slice(0, 2).map(ev => eventBarHtml(ev, key)).join("") +
-    (list.length > 2 ? `<span class="event-more">＋${list.length - 2} 個行程</span>` : "");
-}
+/*__MONTH_GRID_END__*/
 /* 週計劃日卡上面嘅標籤 */
 function eventChipsHtml(key) {
   return eventsOnDate(state.events, key).map(ev => {
@@ -880,18 +954,7 @@ function viewAnnual() {
 /* ---------- 月曆 ---------- */
 function viewMonth() {
   const m = curMonth, md = monthData(m);
-  const first = weekdayMon(curYear, m, 1), dim = daysInMonth(curYear, m);
-  const todayKey = (() => { const n = new Date(); return dateKey(n.getFullYear(), n.getMonth() + 1, n.getDate()); })();
-  let cells = "";
-  for (let i = 0; i < first; i++) cells += '<div class="cal-cell empty"></div>';
-  for (let d = 1; d <= dim; d++) {
-    const key = dateKey(curYear, m, d), wd = weekdayMon(curYear, m, d);
-    const dd = state.days[key];
-    const snippet = dd ? (dd.top3.find(t => t.text) || {}).text || "" : "";
-    const hol = holidayName(key);
-    cells += `<button type="button" class="cal-cell ${wd >= 5 ? "weekend" : ""} ${hol ? "holiday" : ""} ${key === todayKey ? "today" : ""}" data-day="${key}"${hol ? ` title="${esc(hol)}"` : ""}>
-      <span class="d ${hol || wd === 6 ? "holiday-day" : ""}">${d}</span>${hol ? `<span class="holiday-name">${esc(hol)}</span>` : ""}${monthEventBarsHtml(key)}${snippet ? `<span class="snippet">${esc(snippet)}</span>` : ""}</button>`;
-  }
+  const cells = monthGridHtml(curYear, m);
   app().innerHTML = `
     <div class="row spread">
       <div><h1 class="page-title serif">${MONTHS_EN[m - 1]}</h1>
@@ -905,7 +968,7 @@ function viewMonth() {
     <div class="grid cols2 wide" style="grid-template-columns:1fr">
       <section class="card">
         <div class="cal-head">${WEEKDAYS_EN.map(d => `<div>${d}</div>`).join("")}</div>
-        <div class="cal-grid">${cells}</div>
+        <div class="cal-weeks">${cells}</div>
       </section>
       <div class="grid cols2">
         <section class="card"><h3>🎯 本月目標</h3>

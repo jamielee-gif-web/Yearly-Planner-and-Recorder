@@ -82,15 +82,27 @@ label.field>span{display:block;font-size:14px;color:var(--muted);margin-bottom:4
 @media(max-width:640px){.month-chips{grid-template-columns:repeat(4,1fr)}}
 .month-chips button{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 4px;min-height:48px}
 /* calendar */
-.cal-head,.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cal-head{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .cal-head div{text-align:center;font-size:13px;color:var(--muted);padding:4px 0}
-.cal-cell{min-height:74px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:5px 6px;text-align:left;vertical-align:top;overflow:hidden}
+/* 月曆逐星期一列 grid：日子格做底、日期＋假期名第一行、行程長條逐 lane 跨欄 */
+.cal-weeks{display:grid;gap:4px}
+.cal-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));
+  column-gap:4px;row-gap:3px;min-height:74px;--cal-lane-h:21px}
+.cal-cell{position:relative;z-index:0;min-width:0;min-height:0;border:1px solid var(--line);
+  border-radius:10px;background:#fff;padding:0;text-align:left}
 .cal-cell.empty{background:transparent;border-color:transparent}
-.cal-cell .d{font-size:14px;font-weight:600}
-.cal-cell .snippet{display:block;font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cal-cell.weekend{background:#fbf7ee}
-.cal-cell.today{outline:2px solid var(--accent)}
-@media(max-width:640px){.cal-cell{min-height:56px;padding:4px}.cal-cell .snippet{display:none}}
+.cal-cell.today{outline:2px solid var(--accent);outline-offset:-2px}
+.cal-day-head{position:relative;z-index:1;min-width:0;pointer-events:none;padding:5px 6px 1px}
+.cal-day-head .d{font-size:14px;font-weight:600}
+.cal-snippet{position:relative;z-index:1;min-width:0;pointer-events:none;
+  padding:0 6px 4px;font-size:11px;color:var(--muted);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:640px){
+  .cal-week{min-height:56px;--cal-lane-h:20px}
+  .cal-day-head{padding:4px 4px 0}
+  .cal-snippet{display:none}
+}
 .year-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
 @media(max-width:800px){.year-grid{grid-template-columns:repeat(2,1fr)}}
 .mini-cal h4{margin:0 0 6px;font-family:Georgia,serif;font-size:17px}
@@ -369,19 +381,22 @@ body{
 @media(max-width:640px){.holiday-name{font-size:10px}}
 
 /* ---------- 跨日行程（旅行等） ---------- */
-/* 月曆格入面嘅彩色膠帶橫條：連續日子貼邊相連，開始／週一、結束／週日先圓角 */
-.event-bar{display:block;margin:3px -6px 0;padding:2px 7px;font-size:11px;line-height:1.35;
-  font-weight:600;border-top:1.5px solid;border-bottom:1.5px solid;cursor:pointer;
+/* 月曆入面一條跨欄彩色膠帶長條（每星期一段，標題只出一次）：
+   真・開始／結束先圓角＋留少少邊；星期／月份邊界截斷嗰邊方角貼邊，表示延續 */
+.event-bar{position:relative;z-index:2;display:block;min-width:0;height:var(--cal-lane-h);
+  margin:0;padding:1px 7px;font-size:11px;line-height:1.35;font-weight:600;text-align:left;
+  border:1.5px solid;border-radius:0;cursor:pointer;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.35) 0 6px,transparent 6px 12px)}
-.event-bar.ev-start{margin-left:0;border-left:1.5px solid;border-radius:7px 0 0 7px}
-.event-bar.ev-end{margin-right:0;border-right:1.5px solid;border-radius:0 7px 7px 0}
+.event-bar:not(.ev-start){border-left:0}
+.event-bar:not(.ev-end){border-right:0}
+.event-bar.ev-start{margin-left:3px;border-radius:7px 0 0 7px}
+.event-bar.ev-end{margin-right:3px;border-radius:0 7px 7px 0}
 .event-bar.ev-start.ev-end{border-radius:7px}
-.event-more{display:block;font-size:10px;color:var(--muted);margin-top:2px}
 @media(max-width:640px){
-  .event-bar{margin-left:-4px;margin-right:-4px;padding:1px 5px;font-size:10px}
-  .event-bar.ev-start{margin-left:0}
-  .event-bar.ev-end{margin-right:0}
+  .event-bar{padding:1px 5px;font-size:10px}
+  .event-bar.ev-start{margin-left:2px}
+  .event-bar.ev-end{margin-right:2px}
 }
 /* 週計劃標籤、首頁即將到來、每日頁橫額：便籤紙 feel */
 .event-chip,.event-banner{display:block;width:100%;text-align:left;border:1.5px solid;
