@@ -1455,7 +1455,7 @@ function viewSettings() {
       const emailVal = document.getElementById("sbEmail").value.trim();
       if (!emailVal) { toast("請填電郵地址"); return; }
       try {
-        await sbFetch("/auth/v1/otp", {
+        await sbFetch("/auth/v1/otp?redirect_to=" + encodeURIComponent(location.origin + location.pathname), {
           method: "POST", headers: sbHeaders(),
           body: JSON.stringify({ email: emailVal, create_user: true })
         });
@@ -1482,7 +1482,7 @@ function viewSettings() {
       } catch (e) { toast("登入失敗：" + e.message); }
     };
     document.getElementById("passBtn").addEventListener("click", () => passwordFlow("/auth/v1/token?grant_type=password"));
-    document.getElementById("signUpBtn").addEventListener("click", () => passwordFlow("/auth/v1/signup"));
+    document.getElementById("signUpBtn").addEventListener("click", () => passwordFlow("/auth/v1/signup?redirect_to=" + encodeURIComponent(location.origin + location.pathname)));
   }
 }
 
