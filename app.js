@@ -1287,8 +1287,53 @@ async function pullState() {
     setSyncStatus("已同步", "ok");
   } catch (e) { setSyncStatus("同步失敗", "err"); }
 }
-/* Magic link 回跳：網址 hash 入面會有 access_token（implicit flow），
-   或者 query 入面有 code（PKCE flow），出錯就 hash/query 有 error。 */
+/* 忘記密碼回跳（type=recovery）：已經用重設連結登入咗，彈窗俾用戶 set 新密碼。
+   取消都唔緊要，會保留登入狀態照常同步，密碼維持不變。 */
+function showRecoveryPasswordPrompt() {
+  const old = document.getElementById("recoveryModal");
+  if (old) old.remove();
+  const box = document.createElement("div");
+  box.id = "recoveryModal";
+  box.className = "auth-modal-backdrop";
+  box.innerHTML = `
+    <div class="auth-modal" role="dialog" aria-modal="true" aria-label="重設密碼">
+      <h3>🔑 重設密碼</h3>
+      <p class="muted">你已經用重設連結登入咗。輸入新密碼，之後就可以用電郵加新密碼登入。</p>
+      <label class="field"><span>新密碼（至少 6 個字）</span>
+        <input type="password" id="recoveryPass" autocomplete="new-password"></label>
+      <label class="field"><span>再輸入一次新密碼</span>
+        <input type="password" id="recoveryPass2" autocomplete="new-password"></label>
+      <div class="row">
+        <button type="button" class="btn" id="recoverySave">儲存新密碼</button>
+        <button type="button" class="btn ghost" id="recoveryCancel">取消，唔改密碼</button>
+      </div>
+    </div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  const finishLogin = async msg => {
+    close();
+    try { await fetchUser(); await pullState(); setSyncStatus("已同步", "ok"); }
+    catch (e) { setSyncStatus("同步失敗", "err"); }
+    refreshSyncStatus(); render(); toast(msg);
+  };
+  document.getElementById("recoveryCancel").addEventListener("click", () => finishLogin("已登入，密碼冇改"));
+  document.getElementById("recoverySave").addEventListener("click", async () => {
+    const pass = document.getElementById("recoveryPass").value;
+    const pass2 = document.getElementById("recoveryPass2").value;
+    if (!pass || pass.length < 6) { toast("新密碼至少要 6 個字"); return; }
+    if (pass !== pass2) { toast("兩次輸入嘅新密碼唔一樣，請再檢查"); return; }
+    try {
+      await sbFetch("/auth/v1/user", {
+        method: "PUT", headers: sbHeaders(),
+        body: JSON.stringify({ password: pass })
+      });
+      await finishLogin("密碼已更新並登入");
+    } catch (e) { toast("更新密碼失敗：" + e.message); }
+  });
+  document.getElementById("recoveryPass").focus();
+}
+/* 電郵連結回跳：網址 hash 入面會有 access_token（implicit flow；重設密碼連結
+   會帶 type=recovery），或者 query 入面有 code（PKCE flow），出錯就 hash/query 有 error。 */
 async function handleAuthRedirect() {
   const hashParams = new URLSearchParams(location.hash ? location.hash.slice(1) : "");
   const queryParams = new URLSearchParams(location.search || "");
@@ -1301,7 +1346,7 @@ async function handleAuthRedirect() {
     || hashParams.get("error") || queryParams.get("error");
   if (errDesc) {
     cleanUrl();
-    toast("登入連結出錯：" + decodeURIComponent(errDesc.replace(/\+/g, " ")) + "。請喺設定頁再寄一條新連結。");
+    toast("連結出錯：" + decodeURIComponent(errDesc.replace(/\+/g, " ")) + "。請喺設定頁用密碼登入，或者㩒「忘記密碼」再寄重設連結。");
     refreshSyncStatus();
     return;
   }
@@ -1314,14 +1359,21 @@ async function handleAuthRedirect() {
     };
     saveSyncCfg();
     cleanUrl();
+    const isRecovery = hashParams.get("type") === "recovery" || queryParams.get("type") === "recovery";
     try {
       await fetchUser();            /* 用 session token 攞 user_id，填返先算登入 */
+      if (isRecovery) {
+        setSyncStatus("已同步", "ok");
+        refreshSyncStatus();
+        showRecoveryPasswordPrompt();   /* set 完新密碼／取消之後先 pull 同步 */
+        return;
+      }
       await pullState();
       setSyncStatus("已同步", "ok");
       toast("登入成功，資料已同步");
     } catch (e) {
       setSyncStatus("同步失敗", "err");
-      toast("登入失敗：" + e.message + "。請再寄一條新登入連結試下。");
+      toast("登入失敗：" + e.message + "。請喺設定頁用密碼登入，或者㩒「忘記密碼」再寄重設連結。");
     }
     refreshSyncStatus();
     return;
@@ -1333,7 +1385,7 @@ async function handleAuthRedirect() {
       || localStorage.getItem("sb-code-verifier")
       || localStorage.getItem("supabase-code-verifier");
     if (!verifier) {
-      toast("呢條登入連結要喺寄連結嗰部裝置開先得。請喺呢部機嘅設定頁再寄一條新連結，喺呢部機開。");
+      toast("呢條連結要喺寄連結嗰部裝置開先得。請喺呢部機嘅設定頁用密碼登入，或者㩒「忘記密碼」再寄重設連結，喺呢部機開。");
       refreshSyncStatus();
       return;
     }
@@ -1350,7 +1402,7 @@ async function handleAuthRedirect() {
       toast("登入成功，資料已同步");
     } catch (e) {
       setSyncStatus("同步失敗", "err");
-      toast("登入失敗：" + e.message + "。請再寄一條新登入連結試下。");
+      toast("登入失敗：" + e.message + "。請喺設定頁用密碼登入，或者㩒「忘記密碼」再寄重設連結。");
     }
     refreshSyncStatus();
   }
@@ -1388,8 +1440,9 @@ function viewSettings() {
     </section>
     <section class="card"><h3>☁️ 跨裝置同步（Supabase）</h3>
       ${hasDefaultSupabase()
-        ? `<p class="muted"><strong>同步已內置，填電郵登入就得</strong>，唔使貼任何 key。
-           每個人用自己嘅電郵登入，記錄會分開儲存，睇唔到其他人嘅資料。
+        ? `<p class="muted"><strong>同步已內置，填電郵同密碼登入就得</strong>，唔使貼任何 key。
+           每個人用自己電郵同密碼，記錄會分開儲存，睇唔到其他人嘅資料。
+           唔記得密碼可以㩒「忘記密碼」寄重設連結（寄信有每小時限額，唔好短時間重複㩒）。
            唔登入都完全用到，資料只會存喺呢部裝置。</p>
            ${effectiveSyncCfg().source === "override"
              ? `<p class="muted">⚠️ 而家用緊你喺進階設定填嘅自己 Supabase 項目，唔係內置嗰個。
@@ -1421,14 +1474,15 @@ function viewSettings() {
            </div>`
         : `<label class="field"><span>電郵地址</span>
              <input type="email" id="sbEmail" placeholder="you@example.com" autocomplete="email"></label>
-           <label class="field"><span>密碼（用密碼登入先要填；用電郵連結就唔使）</span>
+           <label class="field"><span>密碼</span>
              <input type="password" id="sbPass" autocomplete="current-password"></label>
            <div class="row">
-             <button type="button" class="btn" id="magicBtn">寄登入連結俾我</button>
-             <button type="button" class="btn ghost" id="passBtn">用密碼登入</button>
+             <button type="button" class="btn" id="passBtn">用密碼登入</button>
              <button type="button" class="btn ghost" id="signUpBtn">註冊新帳戶</button>
+             <button type="button" class="btn ghost" id="forgotBtn">忘記密碼</button>
            </div>
-           <p class="muted">用電郵連結：㩒「寄登入連結俾我」之後，去電郵㩒條連結，就會返嚟呢度自動登入。
+           <p class="muted">每個人用自己電郵同密碼，唔記得密碼可以㩒「忘記密碼」寄重設連結
+           （寄信有每小時限額，唔好短時間重複㩒）。
            ${hasDefaultSupabase() && effectiveSyncCfg().source === "default" ? "" :
              "記得喺 Supabase 後台將呢個 app 嘅網址加去 Redirect URLs（教學喺 SUPABASE_SETUP.md）。"}</p>`}
     </section>`;
@@ -1509,17 +1563,22 @@ function viewSettings() {
       if (!syncConfigured()) { toast("先填 Project URL 同 anon key"); return false; }
       return true;
     };
-    document.getElementById("magicBtn").addEventListener("click", async () => {
+    document.getElementById("forgotBtn").addEventListener("click", async () => {
       if (!needCfg()) return;
       const emailVal = document.getElementById("sbEmail").value.trim();
-      if (!emailVal) { toast("請填電郵地址"); return; }
+      if (!emailVal) { toast("請先填電郵地址，再㩒忘記密碼"); return; }
       try {
-        await sbFetch("/auth/v1/otp?redirect_to=" + encodeURIComponent(location.origin + location.pathname), {
+        await sbFetch("/auth/v1/recover?redirect_to=" + encodeURIComponent(location.origin + location.pathname), {
           method: "POST", headers: sbHeaders({ "Authorization": "Bearer " + effectiveSyncCfg().anonKey }),
-          body: JSON.stringify({ email: emailVal, create_user: true })
+          body: JSON.stringify({ email: emailVal })
         });
-        toast("登入連結已寄出，去電郵㩒啦");
-      } catch (e) { toast("寄唔到連結：" + e.message); }
+        toast("重設密碼連結已寄出，去電郵㩒啦（唔好短時間重複㩒，寄信有每小時限額）");
+      } catch (e) {
+        const rateLimited = /rate limit|too many/i.test(e.message || "");
+        toast(rateLimited
+          ? "寄信超出每小時限額，請等大約一個鐘再試，唔好重複㩒"
+          : "寄唔到重設連結：" + e.message);
+      }
     });
     const passwordFlow = async path => {
       if (!needCfg()) return;
