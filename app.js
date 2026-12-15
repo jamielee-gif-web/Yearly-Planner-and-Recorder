@@ -1138,12 +1138,31 @@ function viewCustomPage(pageId) {
 }
 
 /* ---------- Supabase 同步（純 fetch，唔用 SDK） ---------- */
+/* ★ 內置同步設定：將 Lee 嘅 Supabase Project URL 同 publishable key 填入下面兩個引號就得。
+   填咗之後，用戶唔使再貼 key，喺設定頁填電郵登入就可以同步（每人用自己電郵，資料分開）。
+   publishable key 本來就係俾前端公開用嘅，寫入程式碼安全；千祈唔好填 secret key（sb_secret_…）。
+   兩個值留空 = 未內置，行為同以前一樣，要用戶自己貼 URL 同 key。 */
+const DEFAULT_SUPABASE = { url: "https://fjydupipnumquzkogzet.supabase.co", anonKey: "sb_publishable_y9qUGXivH6i-wqfLojIohQ_EC0_K5gN" };
 let syncCfg = loadSyncCfg();
 function loadSyncCfg() {
   try { return JSON.parse(localStorage.getItem(LS_SYNC)) || {}; } catch (e) { return {}; }
 }
 function saveSyncCfg() { localStorage.setItem(LS_SYNC, JSON.stringify(syncCfg)); }
-function syncConfigured() { return !!(syncCfg.url && syncCfg.anonKey); }
+/* 決定實際用邊個 Supabase 項目（純函數，方便測試）：
+   用戶喺進階設定儲存咗自己嘅 URL+key（override）就用嗰個，贏內置預設；
+   清除 override（兩個都留空）就自動回復內置預設；
+   冇內置預設又冇 override 就未設定同步。只填一半唔當 override。 */
+function resolveSyncConfig(saved, defaults) {
+  const s = saved || {}, d = defaults || {};
+  const sUrl = String(s.url || "").trim(), sKey = String(s.anonKey || "").trim();
+  const dUrl = String(d.url || "").trim(), dKey = String(d.anonKey || "").trim();
+  if (sUrl && sKey) return { url: sUrl, anonKey: sKey, source: "override" };
+  if (dUrl && dKey) return { url: dUrl, anonKey: dKey, source: "default" };
+  return { url: sUrl, anonKey: sKey, source: "none" };
+}
+function effectiveSyncCfg() { return resolveSyncConfig(syncCfg, DEFAULT_SUPABASE); }
+function hasDefaultSupabase() { return !!(DEFAULT_SUPABASE.url.trim() && DEFAULT_SUPABASE.anonKey.trim()); }
+function syncConfigured() { const c = effectiveSyncCfg(); return !!(c.url && c.anonKey); }
 function signedIn() { return !!(syncCfg.session && syncCfg.session.access_token && syncCfg.session.user_id); }
 let syncState = "未設定同步";
 function setSyncStatus(text, kind) {
@@ -1158,14 +1177,15 @@ function refreshSyncStatus() {
   else setSyncStatus("已同步", "ok");
 }
 function sbHeaders(extra) {
+  const cfg = effectiveSyncCfg();
   return Object.assign({
-    "apikey": syncCfg.anonKey,
-    "Authorization": "Bearer " + (signedIn() ? syncCfg.session.access_token : syncCfg.anonKey),
+    "apikey": cfg.anonKey,
+    "Authorization": "Bearer " + (signedIn() ? syncCfg.session.access_token : cfg.anonKey),
     "Content-Type": "application/json"
   }, extra || {});
 }
 async function sbFetch(path, opts) {
-  const res = await fetch(syncCfg.url.replace(/\/$/, "") + path, opts);
+  const res = await fetch(effectiveSyncCfg().url.replace(/\/$/, "") + path, opts);
   if (!res.ok) {
     let msg = "HTTP " + res.status;
     try { const j = await res.json(); msg = j.msg || j.message || j.error_description || msg; } catch (e) {}
@@ -1180,7 +1200,7 @@ async function ensureFreshSession() {
   if (Date.now() / 1000 < exp - 60) return true;
   try {
     const data = await sbFetch("/auth/v1/token?grant_type=refresh_token", {
-      method: "POST", headers: sbHeaders(),
+      method: "POST", headers: sbHeaders({ "Authorization": "Bearer " + effectiveSyncCfg().anonKey }),
       body: JSON.stringify({ refresh_token: syncCfg.session.refresh_token })
     });
     storeSession(data);
@@ -1308,14 +1328,32 @@ function viewSettings() {
       </div>
     </section>
     <section class="card"><h3>☁️ 跨裝置同步（Supabase）</h3>
-      <p class="muted">唔設定都完全用到，資料只會存喺呢部裝置。想手機同 iPad 同步，就跟
-      <strong>SUPABASE_SETUP.md</strong> 開一個免費 Supabase 項目，再將下面兩樣嘢貼入嚟。
-      anon public key 貼喺自己個 app 度係安全嘅，因為資料庫有 RLS 保護，冇登入嘅人睇唔到你嘅資料。</p>
-      <label class="field"><span>Supabase Project URL</span>
-        <input type="text" id="sbUrl" placeholder="https://xxxxxxxx.supabase.co" value="${esc(syncCfg.url || "")}" autocomplete="off"></label>
-      <label class="field"><span>anon public key</span>
-        <input type="text" id="sbKey" placeholder="eyJ…" value="${esc(syncCfg.anonKey || "")}" autocomplete="off"></label>
-      <p><button type="button" class="btn ghost" id="saveSb">儲存同步設定</button></p>
+      ${hasDefaultSupabase()
+        ? `<p class="muted"><strong>同步已內置，填電郵登入就得</strong>，唔使貼任何 key。
+           每個人用自己嘅電郵登入，記錄會分開儲存，睇唔到其他人嘅資料。
+           唔登入都完全用到，資料只會存喺呢部裝置。</p>
+           ${effectiveSyncCfg().source === "override"
+             ? `<p class="muted">⚠️ 而家用緊你喺進階設定填嘅自己 Supabase 項目，唔係內置嗰個。
+                想用返內置同步，開下面進階設定，清空兩格再儲存就得。</p>` : ""}
+           <details class="advanced-sync">
+             <summary>進階設定（用自己嘅 Supabase）</summary>
+             <p class="muted">想用自己嘅 Supabase 項目，先跟 <strong>SUPABASE_SETUP.md</strong> 開項目，
+             再將 Project URL 同 publishable key 貼入嚟儲存；兩個都留空儲存，就會回復用內置同步。
+             publishable key 貼喺自己個 app 度係安全嘅，因為資料庫有 RLS 保護，冇登入嘅人睇唔到你嘅資料。</p>
+             <label class="field"><span>Supabase Project URL</span>
+               <input type="text" id="sbUrl" placeholder="https://xxxxxxxx.supabase.co" value="${esc(syncCfg.url || "")}" autocomplete="off"></label>
+             <label class="field"><span>publishable key</span>
+               <input type="text" id="sbKey" placeholder="sb_publishable_…" value="${esc(syncCfg.anonKey || "")}" autocomplete="off"></label>
+             <p><button type="button" class="btn ghost" id="saveSb">儲存同步設定</button></p>
+           </details>`
+        : `<p class="muted">唔設定都完全用到，資料只會存喺呢部裝置。想手機同 iPad 同步，就跟
+           <strong>SUPABASE_SETUP.md</strong> 開一個免費 Supabase 項目，再將下面兩樣嘢貼入嚟。
+           publishable key 貼喺自己個 app 度係安全嘅，因為資料庫有 RLS 保護，冇登入嘅人睇唔到你嘅資料。</p>
+           <label class="field"><span>Supabase Project URL</span>
+             <input type="text" id="sbUrl" placeholder="https://xxxxxxxx.supabase.co" value="${esc(syncCfg.url || "")}" autocomplete="off"></label>
+           <label class="field"><span>publishable key</span>
+             <input type="text" id="sbKey" placeholder="sb_publishable_…" value="${esc(syncCfg.anonKey || "")}" autocomplete="off"></label>
+           <p><button type="button" class="btn ghost" id="saveSb">儲存同步設定</button></p>`}
       ${signedIn()
         ? `<p>已登入${email ? "：" + esc(email) : ""}，狀態：<strong>${esc(syncState)}</strong></p>
            <div class="row">
@@ -1332,7 +1370,8 @@ function viewSettings() {
              <button type="button" class="btn ghost" id="signUpBtn">註冊新帳戶</button>
            </div>
            <p class="muted">用電郵連結：㩒「寄登入連結俾我」之後，去電郵㩒條連結，就會返嚟呢度自動登入。
-           記得喺 Supabase 後台將呢個 app 嘅網址加去 Redirect URLs（教學喺 SUPABASE_SETUP.md）。</p>`}
+           ${hasDefaultSupabase() && effectiveSyncCfg().source === "default" ? "" :
+             "記得喺 Supabase 後台將呢個 app 嘅網址加去 Redirect URLs（教學喺 SUPABASE_SETUP.md）。"}</p>`}
     </section>`;
   app().querySelectorAll("[data-theme]").forEach(b => b.addEventListener("click", () => {
     state.theme = b.dataset.theme; document.body.dataset.theme = state.theme; save(); render();
@@ -1372,13 +1411,31 @@ function viewSettings() {
       } catch (err) { toast("匯入失敗：檔案格式唔啱"); }
     });
   });
+  /* 讀進階設定兩格：兩個都留空 = 清除 override，回復內置預設（冇內置就係未設定）。
+     如果實際用嘅 Supabase 項目變咗，舊項目嘅登入 session 唔再適用，要清走重新登入。 */
   const readSbInputs = () => {
-    syncCfg.url = document.getElementById("sbUrl").value.trim();
-    syncCfg.anonKey = document.getElementById("sbKey").value.trim();
+    const before = effectiveSyncCfg();
+    const url = document.getElementById("sbUrl").value.trim();
+    const anonKey = document.getElementById("sbKey").value.trim();
+    if (!url && !anonKey) { delete syncCfg.url; delete syncCfg.anonKey; }
+    else { syncCfg.url = url; syncCfg.anonKey = anonKey; }
+    const after = effectiveSyncCfg();
+    const projectChanged = before.url !== after.url || before.anonKey !== after.anonKey;
+    if (projectChanged && syncCfg.session) delete syncCfg.session;
     saveSyncCfg();
+    return projectChanged;
   };
   document.getElementById("saveSb").addEventListener("click", () => {
-    readSbInputs(); refreshSyncStatus(); toast(syncConfigured() ? "同步設定已儲存" : "請填 Project URL 同 anon key");
+    const wasSignedIn = signedIn();
+    const projectChanged = readSbInputs();
+    refreshSyncStatus();
+    const src = effectiveSyncCfg().source;
+    const partial = !!(syncCfg.url) !== !!(syncCfg.anonKey);
+    if (partial) toast(src === "default" ? "請填齊 Project URL 同 anon key，而家仍然用內置同步" : "請填齊 Project URL 同 anon key");
+    else if (projectChanged && wasSignedIn) { render(); toast("同步項目已更改，請重新登入"); }
+    else if (src === "override") toast("同步設定已儲存（用自己嘅 Supabase）");
+    else if (src === "default") toast("已回復內置同步，填電郵登入就得");
+    else toast("請填 Project URL 同 anon key");
   });
   if (signedIn()) {
     document.getElementById("syncNow").addEventListener("click", async () => {

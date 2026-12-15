@@ -54,6 +54,8 @@ textarea.dot-paper{background-image:radial-gradient(circle,var(--muted) 1px,tran
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .row.spread{justify-content:space-between}
 .muted{color:var(--muted);font-size:14px}
+details.advanced-sync{margin:0 0 14px;border-top:1px dashed var(--line);padding-top:10px}
+details.advanced-sync>summary{cursor:pointer;color:var(--muted);font-size:14px;min-height:44px;display:flex;align-items:center}
 label.field{display:block;margin:0 0 12px}
 label.field>span{display:block;font-size:14px;color:var(--muted);margin-bottom:4px}
 /* cover */
