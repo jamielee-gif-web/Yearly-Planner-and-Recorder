@@ -57,6 +57,41 @@ function esc(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+/* ---------- 香港公眾假期（一般假期） ----------
+   2027 年為政府已憲報公布日期；2028–2030 年按《公眾假期條例》規則、
+   農曆及復活節日期推算，屬暫定，待政府憲報公布為準。 */
+const HK_HOLIDAYS = {
+  "2027-01-01":"一月一日","2027-02-06":"農曆年初一","2027-02-08":"農曆年初三",
+  "2027-02-09":"農曆年初四","2027-03-26":"耶穌受難節","2027-03-27":"耶穌受難節翌日",
+  "2027-03-29":"復活節星期一","2027-04-05":"清明節","2027-05-01":"勞動節",
+  "2027-05-13":"佛誕","2027-06-09":"端午節","2027-07-01":"香港特別行政區成立紀念日",
+  "2027-09-16":"中秋節翌日","2027-10-01":"國慶日","2027-10-08":"重陽節",
+  "2027-12-25":"聖誕節","2027-12-27":"聖誕節後第一個周日",
+  "2028-01-01":"一月一日","2028-01-26":"農曆年初一","2028-01-27":"農曆年初二",
+  "2028-01-28":"農曆年初三","2028-04-04":"清明節","2028-04-14":"耶穌受難節",
+  "2028-04-15":"耶穌受難節翌日","2028-04-17":"復活節星期一","2028-05-01":"勞動節",
+  "2028-05-02":"佛誕","2028-05-29":"端午節翌日","2028-07-01":"香港特別行政區成立紀念日",
+  "2028-10-02":"國慶日翌日","2028-10-04":"中秋節翌日","2028-10-26":"重陽節",
+  "2028-12-25":"聖誕節","2028-12-26":"聖誕節後第一個周日",
+  "2029-01-01":"一月一日","2029-02-13":"農曆年初一","2029-02-14":"農曆年初二",
+  "2029-02-15":"農曆年初三","2029-03-30":"耶穌受難節","2029-03-31":"耶穌受難節翌日",
+  "2029-04-02":"復活節星期一","2029-04-04":"清明節","2029-05-01":"勞動節",
+  "2029-05-21":"佛誕翌日","2029-06-16":"端午節","2029-07-02":"香港特別行政區成立紀念日翌日",
+  "2029-09-24":"中秋節後第二日","2029-10-01":"國慶日","2029-10-16":"重陽節",
+  "2029-12-25":"聖誕節","2029-12-26":"聖誕節後第一個周日",
+  "2030-01-01":"一月一日","2030-02-04":"農曆年初二","2030-02-05":"農曆年初三",
+  "2030-02-06":"農曆年初四","2030-04-05":"清明節","2030-04-19":"耶穌受難節",
+  "2030-04-20":"耶穌受難節翌日","2030-04-22":"復活節星期一","2030-05-01":"勞動節",
+  "2030-05-09":"佛誕","2030-06-05":"端午節","2030-07-01":"香港特別行政區成立紀念日",
+  "2030-09-13":"中秋節翌日","2030-10-01":"國慶日","2030-10-05":"重陽節",
+  "2030-12-25":"聖誕節","2030-12-26":"聖誕節後第一個周日"
+};
+function holidayName(key) { return HK_HOLIDAYS[key] || ""; }
+function holidayBadge(key) {
+  const n = holidayName(key);
+  return n ? `<span class="holiday-badge">🔴 ${esc(n)}</span>` : "";
+}
+
 /* ---------- 自訂分頁（純函數，方便測試） ---------- */
 /*__CUSTOM_PAGES_PURE_START__*/
 const CUSTOM_PAGE_TEMPLATES = [
@@ -445,7 +480,8 @@ function miniCal(m) {
   for (let i = 0; i < first; i++) rows += "<td></td>";
   for (let d = 1; d <= dim; d++) {
     if ((first + d - 1) % 7 === 0 && d > 1) rows += "</tr><tr>";
-    rows += `<td><button type="button" data-day="${dateKey(curYear, m, d)}">${d}</button></td>`;
+    const _k = dateKey(curYear, m, d), _h = holidayName(_k);
+    rows += `<td><button type="button" data-day="${_k}" class="${_h || weekdayMon(curYear, m, d) === 6 ? "holiday-day" : ""}"${_h ? ` title="${esc(_h)}"` : ""}>${d}</button></td>`;
   }
   rows += "</tr>";
   return `<div class="mini-cal"><h4>${MONTHS_EN[m - 1]}</h4><table>${rows}</table></div>`;
@@ -453,10 +489,12 @@ function miniCal(m) {
 function viewYear() {
   app().innerHTML = `
     <h1 class="page-title serif">${curYear} Calendar</h1>
-    <p class="page-sub">年曆 · 㩒任何一日就會打開嗰日</p>
+    <p class="page-sub">年曆 · 㩒任何一日就會打開嗰日 · <span class="holiday-day">紅色</span>係星期日同香港公眾假期</p>
     <section class="card"><div class="year-grid">
       ${[1,2,3,4,5,6,7,8,9,10,11,12].map(miniCal).join("")}
-    </div></section>
+    </div>
+    ${Object.keys(HK_HOLIDAYS).filter(k => k.startsWith(curYear + "-")).length ? `<div class="holiday-list">${Object.entries(HK_HOLIDAYS).filter(([k]) => k.startsWith(curYear + "-")).map(([k, n]) => { const pp = parseKey(k); return `<button type="button" class="holiday-chip" data-day="${k}">${pp.m}月${pp.d}日 ${esc(n)}</button>`; }).join("")}</div>` : ""}
+    </section>
     <h2 class="page-title serif" style="font-size:24px">Yearly Plan</h2>
     <p class="page-sub">年度計劃 · 每個月寫低最重要嘅事</p>
     <div class="grid cols4">
@@ -495,8 +533,9 @@ function viewMonth() {
     const key = dateKey(curYear, m, d), wd = weekdayMon(curYear, m, d);
     const dd = state.days[key];
     const snippet = dd ? (dd.top3.find(t => t.text) || {}).text || "" : "";
-    cells += `<button type="button" class="cal-cell ${wd >= 5 ? "weekend" : ""} ${key === todayKey ? "today" : ""}" data-day="${key}">
-      <span class="d">${d}</span>${snippet ? `<span class="snippet">${esc(snippet)}</span>` : ""}</button>`;
+    const hol = holidayName(key);
+    cells += `<button type="button" class="cal-cell ${wd >= 5 ? "weekend" : ""} ${hol ? "holiday" : ""} ${key === todayKey ? "today" : ""}" data-day="${key}"${hol ? ` title="${esc(hol)}"` : ""}>
+      <span class="d ${hol || wd === 6 ? "holiday-day" : ""}">${d}</span>${hol ? `<span class="holiday-name">${esc(hol)}</span>` : ""}${snippet ? `<span class="snippet">${esc(snippet)}</span>` : ""}</button>`;
   }
   app().innerHTML = `
     <div class="row spread">
@@ -556,7 +595,7 @@ function viewWeek() {
     <div class="grid cols3">
       ${days.map((key, i) => { const p = parseKey(key); return `
         <section class="card">
-          <h3><button type="button" class="btn ghost small" data-day="${key}">${p.d} ${WEEKDAYS_EN[i]} · ${WEEKDAYS_ZH[i]}</button></h3>
+          <h3><button type="button" class="btn ghost small ${holidayName(key) || i === 6 ? "holiday-day" : ""}" data-day="${key}">${p.d} ${WEEKDAYS_EN[i]} · ${WEEKDAYS_ZH[i]}</button> ${holidayBadge(key)}</h3>
           <textarea class="grid-paper" data-bind="weeks.${curYear}-${pad(w)}.days.${key}" placeholder="嗰日嘅計劃…" style="min-height:120px">${esc(wd.days[key] || "")}</textarea>
         </section>`; }).join("")}
     </div>`;
@@ -583,7 +622,7 @@ function viewDay() {
   app().innerHTML = `
     <div class="row spread">
       <div><h1 class="page-title serif">${p.d} ${MONTHS_EN[p.m - 1].slice(0, 3)}</h1>
-      <p class="page-sub">每日頁 · ${fmtDateZh(key)} · Week ${pad(weekOfDate(key))}</p></div>
+      <p class="page-sub">每日頁 · ${fmtDateZh(key)} · Week ${pad(weekOfDate(key))} ${holidayBadge(key)}</p></div>
       <div class="nav-arrows">
         <button type="button" class="btn ghost" id="prevD" aria-label="前一日">‹</button>
         <input type="date" id="jumpD" value="${key}" min="2027-01-01" style="width:auto" aria-label="跳去日期">

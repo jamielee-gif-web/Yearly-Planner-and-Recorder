@@ -358,3 +358,12 @@ body{
   border-radius:6px 18px 8px 20px;box-shadow:var(--shadow);padding:20px;
   width:100%;max-width:420px;max-height:92vh;overflow:auto}
 .auth-modal h3{margin:0 0 8px;font-size:20px}
+
+/* 香港公眾假期 */
+.holiday-day{color:#c0392b!important;font-weight:700}
+.cal-cell.holiday{background:#fdf1f0}
+.holiday-name{display:block;font-size:11px;color:#c0392b;font-weight:600;margin-top:2px;line-height:1.25}
+.holiday-badge{display:inline-block;background:#fdf1f0;color:#c0392b;border:1px solid #f0c9c4;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;vertical-align:middle}
+.holiday-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.holiday-chip{background:#fdf1f0;color:#c0392b;border:1px solid #f0c9c4;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer}
+@media(max-width:640px){.holiday-name{font-size:10px}}
