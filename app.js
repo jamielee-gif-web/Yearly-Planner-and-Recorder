@@ -92,6 +92,109 @@ function holidayBadge(key) {
   return n ? `<span class="holiday-badge">🔴 ${esc(n)}</span>` : "";
 }
 
+/* ---------- 跨日行程（例如旅行）：純函數，方便測試 ----------
+   行程存喺 state.events 一次 {id,title,start,end,note,color}，
+   start/end 係 YYYY-MM-DD；顯示時逐日查 eventsOnDate，所以跨月／跨年都自動出現。
+   跟住成個 state 一齊入 JSON 備份同 Supabase 同步。 */
+/*__EVENTS_PURE_START__*/
+const EVENT_COLORS = [
+  { id: "pink",   name: "粉紅",   bg: "#f9d7e0", deep: "#d98aa5", ink: "#7c3f55" },
+  { id: "blue",   name: "天藍",   bg: "#cfe4f2", deep: "#7fa8c9", ink: "#35566e" },
+  { id: "mint",   name: "薄荷",   bg: "#cde9d8", deep: "#7fb894", ink: "#2f5d43" },
+  { id: "yellow", name: "檸檬黃", bg: "#f7e7b4", deep: "#d9b95c", ink: "#6e5716" },
+  { id: "lilac",  name: "紫色",   bg: "#e2d4f0", deep: "#a98ac7", ink: "#4f3a68" },
+  { id: "peach",  name: "蜜桃橙", bg: "#f8dcc0", deep: "#dfa06b", ink: "#71451f" }
+];
+function isValidDateKey(key) {
+  if (typeof key !== "string") return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+/* b 減 a 相差幾多日（用 UTC 計，唔受時區／夏令時間影響） */
+function diffDays(a, b) {
+  const pa = a.split("-").map(Number), pb = b.split("-").map(Number);
+  return Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000);
+}
+/* 回傳錯誤訊息；冇問題就回傳 "" */
+function validateEventInput(input) {
+  const o = input || {};
+  if (!String(o.title || "").trim()) return "請填行程標題（例如：日本旅行）。";
+  if (!isValidDateKey(o.start) || !isValidDateKey(o.end)) return "請揀開始日期同結束日期。";
+  if (o.end < o.start) return "結束日期唔可以早過開始日期，請檢查兩個日期。";
+  return "";
+}
+function normalizeEvent(e) {
+  if (!e || typeof e !== "object" || !e.id) return null;
+  if (validateEventInput(e)) return null;
+  return {
+    id: String(e.id),
+    title: String(e.title).trim().slice(0, 60),
+    start: e.start, end: e.end,
+    note: String(e.note || "").slice(0, 500),
+    color: EVENT_COLORS.some(c => c.id === e.color) ? e.color : EVENT_COLORS[0].id
+  };
+}
+/* 舊資料冇 events（undefined）或者格式唔啱，都安全變返 []／篩走壞記錄 */
+function normalizeEvents(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = {};
+  return sortEvents(list.map(normalizeEvent)
+    .filter(ev => ev && !seen[ev.id] && (seen[ev.id] = 1)));
+}
+function sortEvents(list) {
+  return (list || []).slice().sort((a, b) =>
+    a.start < b.start ? -1 : a.start > b.start ? 1 :
+    a.end < b.end ? -1 : a.end > b.end ? 1 :
+    a.title < b.title ? -1 : a.title > b.title ? 1 : 0);
+}
+/* 某日有邊啲行程（開始同結束嗰日都包埋） */
+function eventsOnDate(list, key) {
+  if (!isValidDateKey(key)) return [];
+  return sortEvents((list || []).filter(ev => ev && ev.start <= key && key <= ev.end));
+}
+function eventLengthDays(ev) { return diffDays(ev.start, ev.end) + 1; }
+/* 嗰日係行程第幾日／共幾日；唔喺範圍內回傳 null */
+function eventDayInfo(ev, key) {
+  if (!ev || !isValidDateKey(key) || key < ev.start || key > ev.end) return null;
+  return { index: diffDays(ev.start, key) + 1, total: eventLengthDays(ev) };
+}
+function addEvent(st, opts) {
+  if (!Array.isArray(st.events)) st.events = [];
+  const ev = normalizeEvent(opts);
+  if (!ev || st.events.some(x => x.id === ev.id)) return null;
+  st.events = sortEvents(st.events.concat([ev]));
+  return ev;
+}
+function updateEvent(st, id, opts) {
+  const list = Array.isArray(st.events) ? st.events : [];
+  const i = list.findIndex(x => x.id === id);
+  if (i < 0) return null;
+  const ev = normalizeEvent(Object.assign({}, opts, { id }));
+  if (!ev) return null;
+  list[i] = ev;
+  st.events = sortEvents(list);
+  return ev;
+}
+function deleteEvent(st, id) {
+  const list = Array.isArray(st.events) ? st.events : [];
+  const ev = list.find(x => x.id === id) || null;
+  if (ev) st.events = list.filter(x => x.id !== id);
+  return ev;
+}
+/* 分即將到來／進行中（結束日 >= 今日，順序）同已完結（最近完結排先） */
+function splitEvents(list, today) {
+  const sorted = sortEvents(list || []);
+  return {
+    upcoming: sorted.filter(ev => ev.end >= today),
+    past: sorted.filter(ev => ev.end < today).reverse()
+  };
+}
+/*__EVENTS_PURE_END__*/
+
 /* ---------- 自訂分頁（純函數，方便測試） ---------- */
 /*__CUSTOM_PAGES_PURE_START__*/
 const CUSTOM_PAGE_TEMPLATES = [
@@ -232,7 +335,9 @@ function emptyState() {
     /* 自訂貼紙：metadata 存喺 state（跟備份/同步走），圖片本身存 IndexedDB */
     customStickers: [], customSeries: [],
     /* 自訂分頁（例如手工作品）同隱藏咗嘅內置分區；作品相片存 IndexedDB */
-    customPages: [], hiddenSections: []
+    customPages: [], hiddenSections: [],
+    /* 跨日行程（例如旅行） */
+    events: []
   };
 }
 let state = loadState();
@@ -258,6 +363,7 @@ function migrateState(parsed) {
   st.cards = normalizeCards(st.cards);
   st.customPages = normalizeCustomPages(st.customPages);
   st.hiddenSections = normalizeHiddenSections(st.hiddenSections);
+  st.events = normalizeEvents(st.events);
   st.version = 2;
   return st;
 }
@@ -326,7 +432,8 @@ function navItems() {
   const items = [
     { kind: "view", id: "home", zh: "首頁" }, { kind: "view", id: "year", zh: "年曆" },
     { kind: "view", id: "annual", zh: "目標" }, { kind: "view", id: "month", zh: "月" },
-    { kind: "view", id: "week", zh: "週" }, { kind: "view", id: "day", zh: "日" }
+    { kind: "view", id: "week", zh: "週" }, { kind: "view", id: "day", zh: "日" },
+    { kind: "view", id: "events", zh: "✈️ 行程" }
   ];
   HIDEABLE_SECTIONS.forEach(sec => {
     if (!isSectionHidden(state, sec.id)) {
@@ -419,12 +526,233 @@ function bindChecklist(root, items, rerender) {
   }));
 }
 
+
+/* ---------- 跨日行程 UI ---------- */
+function eventColor(id) { return EVENT_COLORS.find(c => c.id === id) || EVENT_COLORS[0]; }
+function eventStyle(ev) {
+  const c = eventColor(ev.color);
+  return `background:${c.bg};border-color:${c.deep};color:${c.ink}`;
+}
+function todayKeyStr() {
+  const n = new Date();
+  return dateKey(n.getFullYear(), n.getMonth() + 1, n.getDate());
+}
+function fmtRangeZh(ev) {
+  const a = parseKey(ev.start), b = parseKey(ev.end);
+  const fa = a.y + " 年 " + a.m + " 月 " + a.d + " 日";
+  if (ev.start === ev.end) return fa;
+  return fa + " – " + (a.y === b.y ? b.m + " 月 " + b.d + " 日"
+    : b.y + " 年 " + b.m + " 月 " + b.d + " 日");
+}
+/* 月曆格入面嘅彩色橫條：連續日子貼邊相連，開始／星期一同結束／星期日先有圓角，
+   睇落就係一條跨日膠帶。格本身係 button，所以標籤用 span，㩒落去開編輯。 */
+function eventBarHtml(ev, key) {
+  const info = eventDayInfo(ev, key), p = parseKey(key), wd = weekdayMon(p.y, p.m, p.d);
+  const cls = ["event-bar"];
+  if (key === ev.start || wd === 0) cls.push("ev-start");
+  if (key === ev.end || wd === 6) cls.push("ev-end");
+  return `<span class="${cls.join(" ")}" data-event-id="${esc(ev.id)}" style="${eventStyle(ev)}"
+    title="✈️ ${esc(ev.title)}（第 ${info.index}／${info.total} 日）· 㩒嚟編輯">${key === ev.start ? "✈️ " : ""}${esc(ev.title)}</span>`;
+}
+function monthEventBarsHtml(key) {
+  const list = eventsOnDate(state.events, key);
+  if (!list.length) return "";
+  return list.slice(0, 2).map(ev => eventBarHtml(ev, key)).join("") +
+    (list.length > 2 ? `<span class="event-more">＋${list.length - 2} 個行程</span>` : "");
+}
+/* 週計劃日卡上面嘅標籤 */
+function eventChipsHtml(key) {
+  return eventsOnDate(state.events, key).map(ev => {
+    const info = eventDayInfo(ev, key);
+    return `<button type="button" class="event-chip" data-event-id="${esc(ev.id)}" style="${eventStyle(ev)}"
+      title="㩒嚟編輯">✈️ ${esc(ev.title)}（第 ${info.index}／${info.total} 日）</button>`;
+  }).join("");
+}
+/* 每日頁頂部嘅行程橫額 */
+function eventBannersHtml(key) {
+  return eventsOnDate(state.events, key).map(ev => {
+    const info = eventDayInfo(ev, key);
+    return `<button type="button" class="event-banner" data-event-id="${esc(ev.id)}" style="${eventStyle(ev)}"
+      title="㩒嚟編輯行程">
+      <span class="event-banner-title">✈️ ${esc(ev.title)}（第 ${info.index}／${info.total} 日）</span>
+      <span class="event-banner-sub">${fmtRangeZh(ev)} · 共 ${info.total} 日${ev.note ? " · " + esc(ev.note) : ""}</span>
+    </button>`;
+  }).join("");
+}
+/* 㩒任何行程標籤（月曆／週／日）都開編輯表單 */
+function bindEventLabels(root) {
+  root.querySelectorAll("[data-event-id]").forEach(el =>
+    el.addEventListener("click", e => {
+      e.stopPropagation();
+      openEventForm(el.dataset.eventId);
+    }));
+}
+function openEventDay(ev) {
+  const today = todayKeyStr();
+  let key = (ev.start <= today && today <= ev.end) ? today : ev.start;
+  if (key < "2027-01-01") key = "2027-01-01";
+  const p = parseKey(key);
+  curYear = p.y; curMonth = p.m; curDay = key; curWeek = weekOfDate(key);
+  go("day");
+}
+function deleteEventById(id) {
+  const ev = (state.events || []).find(x => x.id === id);
+  if (!ev) return false;
+  if (!confirm("刪除行程「" + ev.title + "」（" + fmtRangeZh(ev) + "）？唔可以還原。")) return false;
+  deleteEvent(state, id);
+  save(); render(); toast("行程已刪除");
+  return true;
+}
+/* 新增／編輯行程表單（彈窗）。eventId 有值 = 編輯；presetStart = 新增時預填開始日。 */
+function openEventForm(eventId, presetStart) {
+  const old = document.getElementById("eventModal");
+  if (old) old.remove();
+  const ev = eventId ? (state.events || []).find(x => x.id === eventId) : null;
+  if (eventId && !ev) return;
+  let color = ev ? ev.color : EVENT_COLORS[0].id;
+  const start0 = ev ? ev.start : (isValidDateKey(presetStart) ? presetStart : curDay);
+  const end0 = ev ? ev.end : start0;
+  const box = document.createElement("div");
+  box.id = "eventModal";
+  box.className = "auth-modal-backdrop";
+  box.innerHTML = `
+    <div class="auth-modal event-modal" role="dialog" aria-modal="true" aria-label="${ev ? "編輯行程" : "新增行程"}">
+      <h3>${ev ? "✏️ 編輯行程" : "✈️ 新增行程"}</h3>
+      <p class="muted">跨日行程（例如旅行）會喺月曆、週計劃同每日頁嘅每一日都顯示。</p>
+      <label class="field"><span>標題</span>
+        <input type="text" id="evTitle" maxlength="60" placeholder="例如：日本旅行" value="${esc(ev ? ev.title : "")}"></label>
+      <div class="event-date-row">
+        <label class="field"><span>開始日期</span>
+          <input type="date" id="evStart" value="${start0}"></label>
+        <label class="field"><span>結束日期</span>
+          <input type="date" id="evEnd" value="${end0}"></label>
+      </div>
+      <p class="muted event-hint" id="evHint"></p>
+      <label class="field"><span>備註（可留空）</span>
+        <textarea id="evNote" rows="2" maxlength="500" placeholder="航班、酒店、想去嘅地方…">${esc(ev ? ev.note : "")}</textarea></label>
+      <span class="field-label">顏色</span>
+      <div class="event-colors" role="group" aria-label="行程顏色">
+        ${EVENT_COLORS.map(c => `<button type="button" data-ev-color="${c.id}" aria-pressed="${c.id === color}"
+          class="${c.id === color ? "active" : ""}"
+          style="background:${c.bg};border-color:${c.deep};color:${c.ink}">${c.name}</button>`).join("")}
+      </div>
+      <p class="event-error" id="evError" role="alert" hidden></p>
+      <div class="row">
+        <button type="button" class="btn" id="evSave">儲存行程</button>
+        <button type="button" class="btn ghost" id="evCancel">取消</button>
+        ${ev ? '<button type="button" class="btn danger" id="evDelete">刪除</button>' : ""}
+      </div>
+    </div>`;
+  document.body.appendChild(box);
+  const $ = id => box.querySelector("#" + id);
+  const close = () => { document.removeEventListener("keydown", onKey); box.remove(); };
+  const onKey = e => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  box.addEventListener("click", e => { if (e.target === box) close(); });
+  const updateHint = () => {
+    const a = $("evStart").value, b = $("evEnd").value, hint = $("evHint");
+    if (isValidDateKey(a) && isValidDateKey(b) && b >= a) {
+      hint.textContent = "共 " + (diffDays(a, b) + 1) + " 日";
+      hint.classList.remove("warn");
+    } else if (isValidDateKey(a) && isValidDateKey(b)) {
+      hint.textContent = "⚠️ 結束日期早過開始日期";
+      hint.classList.add("warn");
+    } else {
+      hint.textContent = "";
+      hint.classList.remove("warn");
+    }
+  };
+  $("evStart").addEventListener("input", updateHint);
+  $("evEnd").addEventListener("input", updateHint);
+  updateHint();
+  box.querySelectorAll("[data-ev-color]").forEach(b => b.addEventListener("click", () => {
+    color = b.dataset.evColor;
+    box.querySelectorAll("[data-ev-color]").forEach(x => {
+      x.classList.toggle("active", x === b);
+      x.setAttribute("aria-pressed", x === b ? "true" : "false");
+    });
+  }));
+  $("evCancel").addEventListener("click", close);
+  if (ev) $("evDelete").addEventListener("click", () => { if (deleteEventById(ev.id)) close(); });
+  $("evSave").addEventListener("click", () => {
+    const input = {
+      title: $("evTitle").value, start: $("evStart").value,
+      end: $("evEnd").value, note: $("evNote").value, color
+    };
+    const err = validateEventInput(input);
+    if (err) {
+      const errEl = $("evError");
+      errEl.textContent = err;
+      errEl.hidden = false;
+      (!input.title.trim() ? $("evTitle")
+        : !isValidDateKey(input.start) ? $("evStart") : $("evEnd")).focus();
+      return;
+    }
+    const saved = ev ? updateEvent(state, ev.id, input)
+      : addEvent(state, Object.assign({ id: uid() }, input));
+    if (!saved) {
+      const errEl = $("evError");
+      errEl.textContent = "儲存唔到，請檢查標題同日期再試。";
+      errEl.hidden = false;
+      return;
+    }
+    save(); close(); render();
+    toast(ev ? "行程已更新" : "行程已新增 ✈️");
+  });
+  $("evTitle").focus();
+}
+/* 行程列表／管理頁 */
+function viewEvents() {
+  const today = todayKeyStr();
+  const parts = splitEvents(state.events, today);
+  const row = ev => {
+    const c = eventColor(ev.color), total = eventLengthDays(ev);
+    const status = ev.end < today ? "已完結" : ev.start <= today ? "進行中" : "即將到來";
+    return `<div class="event-list-row">
+      <span class="event-swatch-bar" style="background:${c.bg};border-color:${c.deep}"></span>
+      <div class="event-list-main">
+        <button type="button" class="event-list-title" data-event-open="${esc(ev.id)}"
+          title="打開嗰日">✈️ ${esc(ev.title)}</button>
+        <span class="event-status" style="${eventStyle(ev)}">${status}</span>
+        <div class="muted">${fmtRangeZh(ev)} · 共 ${total} 日</div>
+        ${ev.note ? `<div class="event-list-note">${esc(ev.note)}</div>` : ""}
+      </div>
+      <div class="row">
+        <button type="button" class="btn ghost small" data-event-edit="${esc(ev.id)}">編輯</button>
+        <button type="button" class="btn danger small" data-event-del="${esc(ev.id)}">刪除</button>
+      </div>
+    </div>`;
+  };
+  app().innerHTML = `
+    <div class="row spread">
+      <div><h1 class="page-title serif">✈️ 跨日行程</h1>
+      <p class="page-sub">旅行、假期、營隊… 一次過加，月曆／週計劃／每日頁每一日都會顯示</p></div>
+      <button type="button" class="btn" id="addEventBtn">＋ 新增行程</button>
+    </div>
+    <section class="card"><h3>🌸 即將到來／進行中</h3>
+      ${parts.upcoming.length ? parts.upcoming.map(row).join("")
+        : '<p class="muted">仲未有行程，㩒「＋ 新增行程」加第一個啦（例如日本旅行）。</p>'}
+    </section>
+    ${parts.past.length ? `<section class="card"><h3>🍂 已完結</h3>${parts.past.map(row).join("")}</section>` : ""}`;
+  document.getElementById("addEventBtn").addEventListener("click", () => openEventForm(null, curDay));
+  app().querySelectorAll("[data-event-edit]").forEach(b =>
+    b.addEventListener("click", () => openEventForm(b.dataset.eventEdit)));
+  app().querySelectorAll("[data-event-del]").forEach(b =>
+    b.addEventListener("click", () => deleteEventById(b.dataset.eventDel)));
+  app().querySelectorAll("[data-event-open]").forEach(b =>
+    b.addEventListener("click", () => {
+      const ev = (state.events || []).find(x => x.id === b.dataset.eventOpen);
+      if (ev) openEventDay(ev);
+    }));
+}
+
 /* ---------- 首頁 / Index ---------- */
 function viewHome() {
   const enOf = { habits: "HABIT", finance: "FINANCE", notes: "NOTES" };
   const tiles = [
     { ico: "🗓️", zh: "年曆", en: "YEAR", go: "year" },
     { ico: "🎯", zh: "目標", en: "ANNUAL", go: "annual" },
+    { ico: "✈️", zh: "跨日行程", en: "EVENTS", go: "events" },
     /* 內置分區：隱藏咗嘅唔喺首頁顯示（資料保留，管理分頁可以顯示返） */
     ...HIDEABLE_SECTIONS.filter(sec => !isSectionHidden(state, sec.id)).map(sec => {
       const card = CARD_SECTIONS.find(c => c.id === sec.id);
@@ -436,6 +764,7 @@ function viewHome() {
       ({ ico: pg.icon, zh: pg.name, en: "MY PAGE", go: "custom", pageId: pg.id })),
     { ico: "＋", zh: "新增分頁", en: "ADD PAGE", go: "addPage" }
   ];
+  const upcomingEvents = splitEvents(state.events, todayKeyStr()).upcoming;
   app().innerHTML = `
     <section class="cover">
       <div class="over">✦ DAILY PLANNER ✦</div>
@@ -454,6 +783,13 @@ function viewHome() {
       </div>
       <p style="margin:12px 0 0"><button type="button" class="btn ghost small" id="managePagesBtn">管理分頁（新增／改名／排序／隱藏）</button></p>
     </section>
+    ${upcomingEvents.length ? `<section class="card"><h3 class="serif">✈️ 即將到來嘅行程</h3>
+      ${upcomingEvents.slice(0, 3).map(ev => `<button type="button" class="event-chip" data-event-open="${esc(ev.id)}" style="${eventStyle(ev)}" title="打開嗰日">✈️ ${esc(ev.title)} · ${fmtRangeZh(ev)} · 共 ${eventLengthDays(ev)} 日${ev.start <= todayKeyStr() ? "（進行中）" : ""}</button>`).join("")}
+      <div class="row">
+        <button type="button" class="btn ghost small" id="homeAddEvent">＋ 新增行程</button>
+        <button type="button" class="btn ghost small" id="homeAllEvents">睇晒所有行程</button>
+      </div>
+    </section>` : ""}
     <section class="card"><h3 class="serif">月份</h3>
       <div class="month-chips">
         ${MONTHS_EN.map((m, i) => `<button type="button" data-month="${i + 1}">${m.slice(0, 3)} · ${i + 1}月</button>`).join("")}
@@ -467,6 +803,15 @@ function viewHome() {
     go(t.go, t.section ? { section: t.section } : (t.pageId ? { pageId: t.pageId } : {}));
   }));
   document.getElementById("managePagesBtn").addEventListener("click", () => go("managePages"));
+  const homeAdd = document.getElementById("homeAddEvent");
+  if (homeAdd) homeAdd.addEventListener("click", () => openEventForm(null, curDay));
+  const homeAll = document.getElementById("homeAllEvents");
+  if (homeAll) homeAll.addEventListener("click", () => go("events"));
+  app().querySelectorAll("[data-event-open]").forEach(b =>
+    b.addEventListener("click", () => {
+      const ev = (state.events || []).find(x => x.id === b.dataset.eventOpen);
+      if (ev) openEventDay(ev);
+    }));
   app().querySelectorAll("[data-month]").forEach(b => b.addEventListener("click", () => {
     curMonth = Number(b.dataset.month); go("month");
   }));
@@ -481,7 +826,9 @@ function miniCal(m) {
   for (let d = 1; d <= dim; d++) {
     if ((first + d - 1) % 7 === 0 && d > 1) rows += "</tr><tr>";
     const _k = dateKey(curYear, m, d), _h = holidayName(_k);
-    rows += `<td><button type="button" data-day="${_k}" class="${_h || weekdayMon(curYear, m, d) === 6 ? "holiday-day" : ""}"${_h ? ` title="${esc(_h)}"` : ""}>${d}</button></td>`;
+    const _evs = eventsOnDate(state.events, _k);
+    const _title = [_h].concat(_evs.map(ev => "✈️ " + ev.title)).filter(Boolean).join(" · ");
+    rows += `<td><button type="button" data-day="${_k}" class="${_h || weekdayMon(curYear, m, d) === 6 ? "holiday-day" : ""}"${_title ? ` title="${esc(_title)}"` : ""}>${d}${_evs.length ? `<span class="event-dots">${_evs.slice(0, 3).map(ev => `<i style="background:${eventColor(ev.color).deep}"></i>`).join("")}</span>` : ""}</button></td>`;
   }
   rows += "</tr>";
   return `<div class="mini-cal"><h4>${MONTHS_EN[m - 1]}</h4><table>${rows}</table></div>`;
@@ -489,7 +836,11 @@ function miniCal(m) {
 function viewYear() {
   app().innerHTML = `
     <h1 class="page-title serif">${curYear} Calendar</h1>
-    <p class="page-sub">年曆 · 㩒任何一日就會打開嗰日 · <span class="holiday-day">紅色</span>係星期日同香港公眾假期</p>
+    <p class="page-sub">年曆 · 㩒任何一日就會打開嗰日 · <span class="holiday-day">紅色</span>係星期日同香港公眾假期 · 彩色點係跨日行程</p>
+    <div class="row" style="margin-bottom:14px">
+      <button type="button" class="btn" id="addEventYear">＋ 新增行程</button>
+      <button type="button" class="btn ghost" id="allEventsYear">✈️ 行程列表</button>
+    </div>
     <section class="card"><div class="year-grid">
       ${[1,2,3,4,5,6,7,8,9,10,11,12].map(miniCal).join("")}
     </div>
@@ -503,8 +854,12 @@ function viewYear() {
       </section>`).join("")}
     </div>`;
   bindInputs(app());
+  document.getElementById("addEventYear").addEventListener("click", () =>
+    openEventForm(null, parseKey(curDay).y === curYear ? curDay : dateKey(curYear, 1, 1)));
+  document.getElementById("allEventsYear").addEventListener("click", () => go("events"));
   app().querySelectorAll("[data-day]").forEach(b => b.addEventListener("click", () => {
-    curDay = b.dataset.day; go("day");
+    const p = parseKey(b.dataset.day);
+    curMonth = p.m; curDay = b.dataset.day; curWeek = weekOfDate(curDay); go("day");
   }));
 }
 function viewAnnual() {
@@ -535,13 +890,14 @@ function viewMonth() {
     const snippet = dd ? (dd.top3.find(t => t.text) || {}).text || "" : "";
     const hol = holidayName(key);
     cells += `<button type="button" class="cal-cell ${wd >= 5 ? "weekend" : ""} ${hol ? "holiday" : ""} ${key === todayKey ? "today" : ""}" data-day="${key}"${hol ? ` title="${esc(hol)}"` : ""}>
-      <span class="d ${hol || wd === 6 ? "holiday-day" : ""}">${d}</span>${hol ? `<span class="holiday-name">${esc(hol)}</span>` : ""}${snippet ? `<span class="snippet">${esc(snippet)}</span>` : ""}</button>`;
+      <span class="d ${hol || wd === 6 ? "holiday-day" : ""}">${d}</span>${hol ? `<span class="holiday-name">${esc(hol)}</span>` : ""}${monthEventBarsHtml(key)}${snippet ? `<span class="snippet">${esc(snippet)}</span>` : ""}</button>`;
   }
   app().innerHTML = `
     <div class="row spread">
       <div><h1 class="page-title serif">${MONTHS_EN[m - 1]}</h1>
-      <p class="page-sub">月曆 · ${MONTHS_ZH[m - 1]}，㩒日子打開每日頁</p></div>
+      <p class="page-sub">月曆 · ${MONTHS_ZH[m - 1]}，㩒日子打開每日頁，㩒彩色行程標籤可以編輯</p></div>
       <div class="nav-arrows">
+        <button type="button" class="btn" id="addEventMonth">＋ 新增行程</button>
         <button type="button" class="btn ghost" id="prevM" aria-label="上個月">‹</button>
         <button type="button" class="btn ghost" id="nextM" aria-label="下個月">›</button>
       </div>
@@ -566,10 +922,17 @@ function viewMonth() {
   document.getElementById("addGoal").addEventListener("click", () => {
     md.goals.push({ text: "", done: false }); save(); render();
   });
+  document.getElementById("addEventMonth").addEventListener("click", () => {
+    const p = parseKey(curDay);
+    openEventForm(null, p.y === curYear && p.m === m ? curDay : dateKey(curYear, m, 1));
+  });
   document.getElementById("prevM").addEventListener("click", () => { shiftMonth(-1); render(); });
   document.getElementById("nextM").addEventListener("click", () => { shiftMonth(1); render(); });
-  app().querySelectorAll("[data-day]").forEach(b => b.addEventListener("click", () => {
-    curDay = b.dataset.day; go("day");
+  bindEventLabels(app());
+  app().querySelectorAll("[data-day]").forEach(b => b.addEventListener("click", e => {
+    if (e.target.closest("[data-event-id]")) return; /* 㩒咗行程標籤，開編輯唔跳日 */
+    const p = parseKey(b.dataset.day);
+    curMonth = p.m; curDay = b.dataset.day; curWeek = weekOfDate(curDay); go("day");
   }));
 }
 
@@ -596,6 +959,7 @@ function viewWeek() {
       ${days.map((key, i) => { const p = parseKey(key); return `
         <section class="card">
           <h3><button type="button" class="btn ghost small ${holidayName(key) || i === 6 ? "holiday-day" : ""}" data-day="${key}">${p.d} ${WEEKDAYS_EN[i]} · ${WEEKDAYS_ZH[i]}</button> ${holidayBadge(key)}</h3>
+          ${eventChipsHtml(key)}
           <textarea class="grid-paper" data-bind="weeks.${curYear}-${pad(w)}.days.${key}" placeholder="嗰日嘅計劃…" style="min-height:120px">${esc(wd.days[key] || "")}</textarea>
         </section>`; }).join("")}
     </div>`;
@@ -603,6 +967,7 @@ function viewWeek() {
   document.getElementById("prevW").addEventListener("click", () => { curWeek = Math.max(1, w - 1); render(); });
   document.getElementById("nextW").addEventListener("click", () => { curWeek = Math.min(weeksInYear(curYear), w + 1); render(); });
   document.getElementById("weekSel").addEventListener("change", e => { curWeek = Number(e.target.value); render(); });
+  bindEventLabels(app());
   app().querySelectorAll("[data-day]").forEach(b => b.addEventListener("click", () => {
     const p = parseKey(b.dataset.day);
     curYear = Math.max(2027, p.y); curMonth = p.m; curDay = b.dataset.day; go("day");
@@ -629,6 +994,7 @@ function viewDay() {
         <button type="button" class="btn ghost" id="nextD" aria-label="後一日">›</button>
       </div>
     </div>
+    ${eventBannersHtml(key)}
     <div class="grid cols2 wide">
       <div>
         <section class="card"><h3>⭐ 今日重點 Top 3</h3>
@@ -668,6 +1034,7 @@ function viewDay() {
       </div>
     </div>`;
   bindInputs(app());
+  bindEventLabels(app());
   bindChecklist(document.getElementById("top3"), dd.top3, render);
   const todoCard = app().querySelectorAll(".card")[1];
   bindChecklist(todoCard, dd.todos, render);
@@ -2924,6 +3291,7 @@ function render() {
     case "month": viewMonth(); break;
     case "week": viewWeek(); break;
     case "day": viewDay(); break;
+    case "events": viewEvents(); break;
     case "habits": viewHabits(); break;
     case "finance": viewFinance(); break;
     case "cards": viewCards(view.section); break;

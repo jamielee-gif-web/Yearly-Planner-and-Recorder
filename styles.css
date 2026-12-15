@@ -367,3 +367,54 @@ body{
 .holiday-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .holiday-chip{background:#fdf1f0;color:#c0392b;border:1px solid #f0c9c4;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer}
 @media(max-width:640px){.holiday-name{font-size:10px}}
+
+/* ---------- 跨日行程（旅行等） ---------- */
+/* 月曆格入面嘅彩色膠帶橫條：連續日子貼邊相連，開始／週一、結束／週日先圓角 */
+.event-bar{display:block;margin:3px -6px 0;padding:2px 7px;font-size:11px;line-height:1.35;
+  font-weight:600;border-top:1.5px solid;border-bottom:1.5px solid;cursor:pointer;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.35) 0 6px,transparent 6px 12px)}
+.event-bar.ev-start{margin-left:0;border-left:1.5px solid;border-radius:7px 0 0 7px}
+.event-bar.ev-end{margin-right:0;border-right:1.5px solid;border-radius:0 7px 7px 0}
+.event-bar.ev-start.ev-end{border-radius:7px}
+.event-more{display:block;font-size:10px;color:var(--muted);margin-top:2px}
+@media(max-width:640px){
+  .event-bar{margin-left:-4px;margin-right:-4px;padding:1px 5px;font-size:10px}
+  .event-bar.ev-start{margin-left:0}
+  .event-bar.ev-end{margin-right:0}
+}
+/* 週計劃標籤、首頁即將到來、每日頁橫額：便籤紙 feel */
+.event-chip,.event-banner{display:block;width:100%;text-align:left;border:1.5px solid;
+  border-radius:4px 14px 6px 16px;padding:8px 12px;margin:0 0 8px;font-weight:600;
+  box-shadow:0 2px 5px rgba(120,100,70,.14);transform:rotate(-.3deg)}
+.event-chip:active,.event-banner:active{transform:rotate(0) scale(.995)}
+.event-banner{padding:12px 16px;margin:0 0 16px}
+.event-banner-title{display:block;font-size:17px}
+.event-banner-sub{display:block;font-size:13px;font-weight:400;opacity:.88;margin-top:2px;word-break:break-word}
+/* 年曆小圓點 */
+.event-dots{display:flex;gap:2px;justify-content:center;margin-top:1px;line-height:0}
+.event-dots i{width:6px;height:6px;border-radius:50%;display:block}
+/* 行程列表 */
+.event-list-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;
+  padding:12px 0;border-bottom:1px dashed var(--line)}
+.event-list-row:last-of-type{border-bottom:0}
+.event-swatch-bar{flex:0 0 10px;align-self:stretch;border-radius:999px;border:1.5px solid;min-height:44px}
+.event-list-main{flex:1 1 200px;min-width:0}
+.event-list-title{background:none;border:0;padding:2px 0;font-size:17px;font-weight:700;
+  color:var(--ink);text-align:left;min-height:36px}
+.event-list-note{font-size:14px;word-break:break-word;margin-top:2px}
+.event-status{display:inline-block;border:1.5px solid;border-radius:999px;
+  padding:1px 10px;font-size:12px;font-weight:700;vertical-align:middle;margin-left:6px}
+/* 新增／編輯表單 */
+.event-modal{max-width:470px}
+.event-modal textarea{min-height:56px}
+.event-date-row{display:grid;grid-template-columns:1fr;gap:0 12px}
+@media(min-width:480px){.event-date-row{grid-template-columns:1fr 1fr}}
+.event-hint{min-height:21px;margin:-4px 0 10px}
+.event-hint.warn{color:#b03a2e;font-weight:700}
+.event-colors{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.event-colors button{border:2px solid;border-radius:999px;padding:8px 16px;
+  min-height:44px;font-weight:700;font-size:15px}
+.event-colors button.active{outline:2.5px solid var(--ink);outline-offset:2px}
+.event-error{background:#fdf1f0;color:#b03a2e;border:1px solid #f0c9c4;border-radius:10px;
+  padding:9px 12px;font-weight:700;margin:0 0 14px}
